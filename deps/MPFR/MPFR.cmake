@@ -30,6 +30,13 @@ else ()
                           "AR=${CMAKE_AR}" "RANLIB=${CMAKE_RANLIB}" "STRIP=${CMAKE_STRIP}")
         # the release tarball ships a generated configure; hosts may lack autotools
         set(_autoreconf_cmd true)
+        # ...but its timestamps then make `make` try to regenerate Makefile.in via automake
+        # ("automake-1.17: command not found", traps.md #14). Bump the generated files in
+        # dependency order instead: configure > aclocal.m4, Makefile.in > configure.
+        set(_build_cmd sh -c "touch aclocal.m4 && touch configure && find . -name Makefile.in -exec touch {} + && make -j${NPROC}")
+    endif ()
+    if (NOT DEFINED _build_cmd)
+        set(_build_cmd make -j${NPROC})
     endif ()
 
     ExternalProject_Add(dep_MPFR
@@ -39,7 +46,7 @@ else ()
         BUILD_IN_SOURCE ON
         CONFIGURE_COMMAND ${_autoreconf_cmd} &&
                           env ${_gmp_tool_env} "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --prefix=${DESTDIR} --enable-shared=no --enable-static=yes --with-gmp=${DESTDIR} ${_gmp_build_tgt}
-        BUILD_COMMAND make -j${NPROC}
+        BUILD_COMMAND ${_build_cmd}
         INSTALL_COMMAND make install
         DEPENDS dep_GMP
     )

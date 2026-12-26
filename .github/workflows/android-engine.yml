@@ -76,12 +76,36 @@ jobs:
             build/deps-${{ inputs.abi || 'arm64-v8a' }}
           key: deps-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}
 
+      # A failed dep build used to restart from scratch (actions/cache only saves on success), which
+      # made every fix cost ~30 min. This pair keeps whatever was built, even on failure: ExternalProject
+      # stamps then make the next run resume instead of rebuilding.
+      - name: Restore partially built dependencies
+        id: deps-partial
+        if: ${{ !inputs.rebuild_deps && steps.deps-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            deps-android
+            build/deps-${{ inputs.abi || 'arm64-v8a' }}
+          key: deps-partial-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            deps-partial-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}-
+
       - name: Build dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: android/build-deps.sh "${{ inputs.abi || 'arm64-v8a' }}"
 
+      - name: Save partially built dependencies
+        if: always() && steps.deps-cache.outputs.cache-hit != 'true' && inputs.rebuild_deps != true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            deps-android
+            build/deps-${{ inputs.abi || 'arm64-v8a' }}
+          key: deps-partial-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}-${{ github.run_id }}
+
   engine:
-    name: engine (${{ inputs.abi || 'arm64-v8a' }})
+    name: engine
     needs: deps
     runs-on: ubuntu-24.04
     timeout-minutes: 180

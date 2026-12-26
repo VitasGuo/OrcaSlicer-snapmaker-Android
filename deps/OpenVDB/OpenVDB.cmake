@@ -34,13 +34,15 @@ Snapmaker_Orca_add_cmake_project(OpenVDB
 )
 
 ExternalProject_Get_Property(dep_OpenVDB SOURCE_DIR)
-# Clang (Apple/Xcode) rejects OpT::template eval(...) without template args
-# (-Wmissing-template-arg-list-after-template-kw). Same OpenVDB sources on all macOS arch.
-if (APPLE)
+# Clang (Apple/Xcode, and Clang 21 in NDK r29) rejects OpT::template eval(...) without template args
+# (-Wmissing-template-arg-list-after-template-kw). Same OpenVDB sources on all arch.
+# Android: NDK r29 ships Clang 21, where that warning is an error; see traps.md #13.
+if (APPLE OR ANDROID)
     ExternalProject_Add_Step(dep_OpenVDB fix_template_syntax
         DEPENDEES configure
         DEPENDERS build
-        COMMAND bash -c "cd '${SOURCE_DIR}/openvdb/openvdb/tree' && sed -i '' 's|OpT::template eval|OpT::eval|g' NodeManager.h"
+        # "sed -i.bak" works with both BSD sed (macOS) and GNU sed (Linux/Android build hosts).
+        COMMAND bash -c "cd '${SOURCE_DIR}/openvdb/openvdb/tree' && sed -i.bak 's|OpT::template eval|OpT::eval|g' NodeManager.h && rm -f NodeManager.h.bak"
     )
 endif ()
 
