@@ -299,10 +299,14 @@ include(Boost/Boost.cmake)
 include(Cereal/Cereal.cmake)
 include(Assimp/Assimp.cmake)
 include(Qhull/Qhull.cmake)
-include(GLEW/GLEW.cmake)
 
-include(GLFW/GLFW.cmake)
-include(OpenCSG/OpenCSG.cmake)
+# GUI-only: GLEW/GLFW/OpenCSG pull in desktop OpenGL, which the engine-only (Android) build has no
+# business with. They are also left out of _dep_list there (see deps/deps-android.cmake).
+if (NOT ANDROID)
+    include(GLEW/GLEW.cmake)
+    include(GLFW/GLFW.cmake)
+    include(OpenCSG/OpenCSG.cmake)
+endif ()
 
 include(TBB/TBB.cmake)
 
@@ -347,7 +351,7 @@ endif()
 
 # flatpak builds wxwidgets separately 
 set(WXWIDGETS_PKG "")
-if (NOT FLATPAK)
+if (NOT FLATPAK AND NOT ANDROID)
     include(wxWidgets/wxWidgets.cmake)
     set(WXWIDGETS_PKG "dep_wxWidgets")
 endif()

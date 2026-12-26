@@ -48,7 +48,7 @@ env:
 
 jobs:
   deps:
-    name: deps (${{ inputs.abi || 'arm64-v8a' }})
+    name: deps
     runs-on: ubuntu-24.04
     timeout-minutes: 350          # the job limit is 360; deps must fit or the cache never lands
     steps:
