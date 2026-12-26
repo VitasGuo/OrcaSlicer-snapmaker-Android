@@ -1,0 +1,114 @@
+name: android-engine
+
+# M0 gate for the Android baseline: cross-compile the engine (libslic3r + U1C kernel + the headless
+# slicer CLI) with the Android NDK. The dependency superbuild is the expensive half, so it is cached
+# by content hash of deps/ and only rebuilt when a recipe changes.
+#
+# orcaslicer-android, which this baseline follows, has no CI at all: its author builds locally with
+# fixed scripts (NDK 29.0.14206865, API 28, `ninja -j1` for deps because the machine OOMs otherwise,
+# downloads kept in dl-cache/, install prefix deps-android/<abi>/usr/local). This workflow is the same
+# recipe on a runner, so that a build can happen without a local 60 GB toolchain.
+
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: "Android ABI"
+        type: choice
+        options: [arm64-v8a, x86_64]
+        default: arm64-v8a
+      rebuild_deps:
+        description: "Ignore the dependency cache and rebuild deps"
+        type: boolean
+        default: false
+  push:
+    paths:
+      - "android/**"
+      - "deps/**"
+      - "cmake/Sync*.cmake"
+      - "src/CMakeLists.txt"
+      - "CMakeLists.txt"
+      - ".github/workflows/android-engine.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "deps/**"
+      - "CMakeLists.txt"
+      - "src/CMakeLists.txt"
+
+concurrency:
+  group: android-engine-${{ github.ref }}-${{ inputs.abi || 'arm64-v8a' }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "29.0.14206865"
+  ANDROID_API: "28"
+  CMAKE_DEPS: "3.31.6"   # CMake 4 rejects the cmake_minimum_required() of several bundled deps
+  DEPS_JOBS: "2"         # OCCT / OpenVDB peak high on RAM; the port builds deps serially for this reason
+
+jobs:
+  deps:
+    name: deps (${{ inputs.abi || 'arm64-v8a' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350          # the job limit is 360; deps must fit or the cache never lands
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NDK, CMake, Ninja
+        uses: ./.github/actions/android-toolchain
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          cmake-version: ${{ env.CMAKE_DEPS }}
+
+      - name: Cache dependency downloads
+        uses: actions/cache@v4
+        with:
+          path: dl-cache
+          key: dl-${{ env.NDK_VERSION }}-${{ hashFiles('deps/**') }}
+
+      - name: Cache built dependency prefix
+        id: deps-cache
+        if: ${{ !inputs.rebuild_deps }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps-android
+            build/deps-${{ inputs.abi || 'arm64-v8a' }}
+          key: deps-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}
+
+      - name: Build dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: android/build-deps.sh "${{ inputs.abi || 'arm64-v8a' }}"
+
+  engine:
+    name: engine (${{ inputs.abi || 'arm64-v8a' }})
+    needs: deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NDK, CMake, Ninja
+        uses: ./.github/actions/android-toolchain
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          cmake-version: ${{ env.CMAKE_DEPS }}
+
+      - name: Restore built dependency prefix
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            deps-android
+            build/deps-${{ inputs.abi || 'arm64-v8a' }}
+          key: deps-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}
+          fail-on-cache-miss: true
+
+      - name: Build the engine and the slicer CLI
+        run: android/build-engine.sh "${{ inputs.abi || 'arm64-v8a' }}"
+
+      - name: Upload slicer_perf_test
+        uses: actions/upload-artifact@v4
+        with:
+          name: slicer_perf_test-${{ inputs.abi || 'arm64-v8a' }}
+          path: build/engine-${{ inputs.abi || 'arm64-v8a' }}/src/slicer_perf_test/slicer_perf_test
+          if-no-files-found: error

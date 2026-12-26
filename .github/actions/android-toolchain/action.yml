@@ -1,0 +1,52 @@
+name: android toolchain
+description: >
+  Install the Android NDK plus the CMake/Ninja versions the engine build needs, and export the
+  environment the android/*.sh scripts read (ANDROID_NDK, PATH). No Android SDK is required: the
+  engine-only build uses the NDK toolchain file directly, which is exactly what orcaslicer-android
+  does with its local env.sh.
+
+inputs:
+  ndk-version:
+    description: NDK version, e.g. 29.0.14206865 (must match an android-ndk-rXX archive)
+    required: true
+  cmake-version:
+    description: CMake version from PyPI (3.31.x; CMake 4 rejects several bundled deps)
+    required: false
+    default: "3.31.6"
+
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq m4 >/dev/null   # GMP/MPFR autotools builds
+
+    - name: Install CMake and Ninja
+      shell: bash
+      run: |
+        python3 -m pip install --quiet "cmake==${{ inputs.cmake-version }}" ninja
+        cmake --version | head -1
+        ninja --version
+
+    - name: Install Android NDK
+      shell: bash
+      env:
+        NDK_VERSION: ${{ inputs.ndk-version }}
+      run: |
+        # android-ndk-r29-linux.zip unpacks as android-ndk-r29; the full version lives in source.properties
+        _minor=$(echo "$NDK_VERSION" | cut -d. -f1)
+        _root="$HOME/android-ndk-r${_minor}"
+        if [ ! -f "$_root/source.properties" ]; then
+          curl -fsSL -o /tmp/ndk.zip "https://dl.google.com/android/repository/android-ndk-r${_minor}-linux.zip"
+          unzip -q /tmp/ndk.zip -d "$HOME"
+          rm -f /tmp/ndk.zip
+        fi
+        grep -q "Pkg.Revision = $NDK_VERSION" "$_root/source.properties" \
+          || echo "warning: NDK reports $(grep Pkg.Revision "$_root/source.properties") instead of $NDK_VERSION"
+        echo "ANDROID_NDK=$_root" >> "$GITHUB_ENV"
+        echo "ANDROID_API=${ANDROID_API:-28}" >> "$GITHUB_ENV"
+        echo "JOBS=${JOBS:-2}" >> "$GITHUB_ENV"
+        echo "DEPS_JOBS=${DEPS_JOBS:-1}" >> "$GITHUB_ENV"
+        echo "$_root/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"

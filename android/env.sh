@@ -6,7 +6,9 @@
 #   ANDROID_NDK        NDK 29.x (default <sdk>/ndk/29.0.14206865)
 #   ANDROID_API        platform to target (default 28: Android 9, the app's minimum)
 #   JAVA_HOME          JDK 17, only needed once the Compose app is added (M1+)
-#   JOBS               build parallelism (default: half the cores; the full engine peaks high on RAM)
+#   JOBS               engine build parallelism (default: half the cores)
+#   DEPS_JOBS          dependency build parallelism (default 1: OCCT/OpenVDB/CGAL peak high on RAM,
+#                      which is why orcaslicer-android also builds deps with -j1)
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 export ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-$HOME/Android/sdk}
@@ -15,7 +17,8 @@ export ANDROID_API=${ANDROID_API:-28}
 export JAVA_HOME=${JAVA_HOME:-$HOME/Android/jdk17}
 
 : "${JOBS:=$(( ($(nproc) + 1) / 2 ))}"
-export JOBS
+: "${DEPS_JOBS:=1}"
+export JOBS DEPS_JOBS
 
 # cmake >= 3.28 and ninja from a private venv (see README: pip install cmake==3.31.6 ninja)
 export PATH="$R/hosttools/pyenv/bin:$JAVA_HOME/bin:$PATH"

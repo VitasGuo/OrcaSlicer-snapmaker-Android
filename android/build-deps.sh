@@ -4,6 +4,7 @@
 # skipped by deps/deps-android.cmake.
 #
 # usage: android/build-deps.sh [arm64-v8a|x86_64]
+#        DEPS_JOBS=2 android/build-deps.sh          (more parallelism, more RAM)
 set -e
 ABI=${1:-arm64-v8a}
 source "$(cd "$(dirname "$0")" && pwd)/env.sh"
@@ -18,5 +19,6 @@ cmake -S "$R/deps" -B "$B" -G Ninja \
     -DDESTDIR="$DEPS_ROOT/$ABI" \
     -DDEP_DOWNLOAD_DIR="$DL_CACHE"
 
-cmake --build "$B" -j "$JOBS"
+# -k 0: keep going so one broken dep does not hide the others' state (as in the reference build)
+cmake --build "$B" -j "$DEPS_JOBS" -- -k 0
 echo "deps for $ABI installed into $DEPS_ROOT/$ABI/usr/local"
