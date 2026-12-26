@@ -31,23 +31,26 @@ string(SHA256 _destination_lock_key "${DST}")
 file(LOCK "${_lock_root}/snapmaker-profiles-source-${_source_lock_key}.lock" GUARD PROCESS TIMEOUT 300)
 file(LOCK "${_lock_root}/snapmaker-profiles-sync-${_destination_lock_key}.lock" GUARD PROCESS TIMEOUT 300)
 
-find_package(Git REQUIRED)
-function(profiles_git operation output)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_repository}" ${ARGN}
-        OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr RESULT_VARIABLE _result
-        OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 300)
-    if(NOT _result STREQUAL "0")
-        message(FATAL_ERROR "Profiles ${operation} failed (${_result}).\n${_stdout}\n${_stderr}")
-    endif()
-    set(${output} "${_stdout}" PARENT_SCOPE)
-endfunction()
-
-# Initialize missing submodules and fetch missing commits, without following the remote branch tip.
-profiles_git(sync _git_output submodule sync -- "${_sub_path}")
-profiles_git(update _git_output submodule update --init --checkout --recursive -- "${_sub_path}")
-
+# Vendored mode (this Android fork): the profiles are committed as regular files and .gitmodules is
+# gone, so the tree is already in place; only the mirroring below runs. See android/submodules.lock.
 if(NOT EXISTS "${SUB}/Snapmaker.json")
-    message(FATAL_ERROR "Missing ${SUB}/Snapmaker.json")
+    message(FATAL_ERROR "Missing ${SUB}/Snapmaker.json (vendored profiles tree)")
+endif()
+if(EXISTS "${_repository}/.gitmodules")
+    find_package(Git REQUIRED)
+    function(profiles_git operation output)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_repository}" ${ARGN}
+            OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr RESULT_VARIABLE _result
+            OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 300)
+        if(NOT _result STREQUAL "0")
+            message(FATAL_ERROR "Profiles ${operation} failed (${_result}).\n${_stdout}\n${_stderr}")
+        endif()
+        set(${output} "${_stdout}" PARENT_SCOPE)
+    endfunction()
+
+    # Initialize missing submodules and fetch missing commits, without following the remote branch tip.
+    profiles_git(sync _git_output submodule sync -- "${_sub_path}")
+    profiles_git(update _git_output submodule update --init --checkout --recursive -- "${_sub_path}")
 endif()
 
 # Validate all source directories before deleting or copying destination files.
@@ -76,8 +79,20 @@ foreach(_file IN LISTS _expected)
     configure_file("${SUB}/${_file}" "${DST}/${_file}" COPYONLY)
 endforeach()
 
-# Report and record the revision only when it changes.
-profiles_git(revision _sha -C "${SUB}" rev-parse HEAD)
+# Report and record the revision only when it changes. In vendored mode the revision comes from
+# android/submodules.lock, since the tree is no longer a git checkout.
+if(EXISTS "${_repository}/.gitmodules")
+    profiles_git(revision _sha -C "${SUB}" rev-parse HEAD)
+else()
+    set(_sha "")
+    if(EXISTS "${_repository}/android/submodules.lock")
+        file(STRINGS "${_repository}/android/submodules.lock" _lock_line REGEX "^PROFILES_COMMIT=")
+        string(REPLACE "PROFILES_COMMIT=" "" _sha "${_lock_line}")
+    endif()
+    if(_sha STREQUAL "")
+        set(_sha "vendored")
+    endif()
+endif()
 set(_previous "")
 if(EXISTS "${VERSION_STAMP}")
     file(READ "${VERSION_STAMP}" _previous)

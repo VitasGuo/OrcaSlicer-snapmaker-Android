@@ -1,5 +1,9 @@
 if (FLATPAK)
     set(_patch_command ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_LIST_DIR}/GNU.cmake ./cmake/compilers/GNU.cmake)
+elseif (ANDROID)
+    # oneTBB 2021.5 copies libc++_shared.so from the pre-r23 NDK layout, where it no longer exists.
+    # The '.' placeholders keep CMake from expanding the variable; sed sees the regex wildcards.
+    set(_patch_command sed -i "s/if (.{ANDROID_STL} STREQUAL .c++_shared.)/if (FALSE)/" CMakeLists.txt)
 else()
     set(_patch_command "")
 endif()

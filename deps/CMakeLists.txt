@@ -255,6 +255,9 @@ elseif (APPLE)
 elseif (MINGW)
     message(STATUS "Building for MinGW...")
     include("deps-mingw.cmake")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
+    message(STATUS "Building for Android ${ANDROID_ABI}...")
+    include("deps-android.cmake")
 else()
     include("deps-linux.cmake")
 endif()
@@ -389,10 +392,10 @@ set(_dep_list
     dep_Assimp
     dep_NLopt
     dep_OpenVDB
-    dep_OpenCSG
+    ${OPENCSG_PKG}
     dep_OpenCV
     dep_CGAL
-    dep_GLFW
+    ${GLFW_PKG}
     dep_OCCT
     ${FREETYPE_PKG}
     ${PNG_PKG}

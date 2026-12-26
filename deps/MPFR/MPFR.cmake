@@ -19,9 +19,17 @@ if (MSVC)
 else ()
 
     set(_cross_compile_arg "")
+    set(_gmp_tool_env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}")
+    set(_autoreconf_cmd autoreconf -f -i)
     if (CMAKE_CROSSCOMPILING)
         # TOOLCHAIN_PREFIX should be defined in the toolchain file
         set(_cross_compile_arg --host=${TOOLCHAIN_PREFIX})
+    endif ()
+    if (ANDROID)
+        set(_gmp_tool_env "CC=${ANDROID_AUTOTOOLS_CC}" "CXX=${ANDROID_AUTOTOOLS_CXX}"
+                          "AR=${CMAKE_AR}" "RANLIB=${CMAKE_RANLIB}" "STRIP=${CMAKE_STRIP}")
+        # the release tarball ships a generated configure; hosts may lack autotools
+        set(_autoreconf_cmd true)
     endif ()
 
     ExternalProject_Add(dep_MPFR
@@ -29,8 +37,8 @@ else ()
         URL_HASH SHA256=9ad62c7dc910303cd384ff8f1f4767a655124980bb6d8650fe62c815a231bb7b
         DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/MPFR
         BUILD_IN_SOURCE ON
-        CONFIGURE_COMMAND autoreconf -f -i &&
-                          env "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --prefix=${DESTDIR} --enable-shared=no --enable-static=yes --with-gmp=${DESTDIR} ${_gmp_build_tgt}
+        CONFIGURE_COMMAND ${_autoreconf_cmd} &&
+                          env ${_gmp_tool_env} "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --prefix=${DESTDIR} --enable-shared=no --enable-static=yes --with-gmp=${DESTDIR} ${_gmp_build_tgt}
         BUILD_COMMAND make -j${NPROC}
         INSTALL_COMMAND make install
         DEPENDS dep_GMP

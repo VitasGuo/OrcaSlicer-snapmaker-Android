@@ -1,0 +1,44 @@
+#!/bin/bash
+# Engine-only Android build: libslic3r + the U1C kernel + the headless slicer CLI (slicer_perf_test),
+# no wxWidgets, no GUI, no GL. This is the M0 gate: if slicer_perf_test slices a 3MF on a device,
+# the engine baseline is proven and the mobile core can be retargeted onto it.
+#
+# usage: android/build-engine.sh [arm64-v8a|x86_64]        (deps must be built first: build-deps.sh)
+#        SKIP_CONFIGURE=1 android/build-engine.sh          (reuse the last configure)
+set -e
+ABI=${1:-arm64-v8a}
+source "$(cd "$(dirname "$0")" && pwd)/env.sh"
+require_ndk
+
+PREFIX="$DEPS_ROOT/$ABI/usr/local"
+if [ ! -d "$PREFIX/include" ]; then
+    echo "Dependencies for $ABI are missing: run android/build-deps.sh $ABI first" >&2
+    exit 1
+fi
+
+B="$R/build/engine-$ABI"
+if [ -z "$SKIP_CONFIGURE" ]; then
+    cmake -S "$R" -B "$B" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$ANDROID_TOOLCHAIN" \
+        -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH="$PREFIX" \
+        -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
+        -DSLIC3R_GUI=OFF \
+        -DSLIC3R_SENTRY=OFF \
+        -DSLIC3R_PCH=OFF \
+        -DSLIC3R_BUILD_PERF_TEST=ON \
+        -DBUILD_TESTS=OFF \
+        -DSLIC3R_STATIC=OFF \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX"
+fi
+
+cmake --build "$B" -j "$JOBS" --target slicer_perf_test
+
+echo
+echo "engine built: $B/src/slicer_perf_test/slicer_perf_test"
+echo "next: adb push it with resources and run it on a device, e.g."
+echo "  adb push $B/src/slicer_perf_test/slicer_perf_test /data/local/tmp/"
+echo "  adb push <model>.3mf /data/local/tmp/"
+echo "  adb push $R/resources /data/local/tmp/resources"
+echo "  adb shell /data/local/tmp/slicer_perf_test /data/local/tmp/<model>.3mf --resources /data/local/tmp/resources"

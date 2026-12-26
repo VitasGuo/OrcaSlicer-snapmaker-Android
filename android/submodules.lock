@@ -1,0 +1,15 @@
+# Vendored submodules of the Android fork.
+#
+# Why: upstream Snapmaker/OrcaSlicer pulls two git submodules at configure time
+# (cmake/Sync3mfEngine.cmake and cmake/SyncSnapmakerProfiles.cmake). A build machine behind a
+# firewall, a CI cache or a source tarball would fail there. This fork therefore carries both
+# trees as regular files, and the two sync scripts skip their git steps when .gitmodules is absent.
+#
+# Re-vendor with android/vendor-submodules.sh after moving the baseline commit.
+BASELINE=SNAPMAKER_ORCA_MAIN_4f3c591d20
+PROFILES_URL=https://github.com/Snapmaker/snapmaker-profiles.git
+PROFILES_BRANCH=main
+PROFILES_COMMIT=1d1a3745a901408c9e816f9618bb1b169e247de6
+3MF_ENGINE_URL=https://github.com/Snapmaker/3mf-engine.git
+3MF_ENGINE_BRANCH=main
+3MF_ENGINE_COMMIT=d1834ec98cb9474d388452b55e00bd1c7fc68645

@@ -39,13 +39,15 @@ if(NOT _u1c_rules_sync_result STREQUAL "0")
 endif()
 unset(_u1c_rules_sync_result)
 
-# The GUI imports projects through the U1C kernel submodule.
+# The U1C kernel is vendored (android/submodules.lock). libslic3r compiles U1EntryConversion.cpp
+# against its headers, so the kernel is configured for the engine-only build too; only deploying it
+# beside the executable and the GUI resource sync are GUI-only.
+set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
+set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)
+set(U1C_FEATURE_STL OFF CACHE BOOL "" FORCE)
+set(U1C_FEATURE_MESH OFF CACHE BOOL "" FORCE)
+set(U1C_FEATURE_GLB OFF CACHE BOOL "" FORCE)
 if(SLIC3R_GUI)
-    set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
-    set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)
-    set(U1C_FEATURE_STL OFF CACHE BOOL "" FORCE)
-    set(U1C_FEATURE_MESH OFF CACHE BOOL "" FORCE)
-    set(U1C_FEATURE_GLB OFF CACHE BOOL "" FORCE)
     # Deploy beside the executable without depending on the application target.
     if(CMAKE_CONFIGURATION_TYPES)
         set(_u1c_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
@@ -57,7 +59,6 @@ if(SLIC3R_GUI)
     endif()
     set(U1C_DLL_DEPLOY_DIR "${_u1c_deploy_dir}" CACHE PATH "" FORCE)
     unset(_u1c_deploy_dir)
-    add_subdirectory(projectcore/3mf_engine EXCLUDE_FROM_ALL)
 
     add_custom_target(sync_u1c_entry_assets
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_u1c_resources}/rules"
@@ -68,6 +69,7 @@ if(SLIC3R_GUI)
         COMMENT "Syncing U1 conversion rules into resources/u1c"
         VERBATIM)
 endif()
+add_subdirectory(projectcore/3mf_engine EXCLUDE_FROM_ALL)
 unset(_u1c_rule_files)
 
 add_subdirectory(libslic3r)

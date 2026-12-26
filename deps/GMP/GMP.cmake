@@ -54,9 +54,16 @@ else ()
     endif()
 
     set(_cross_compile_arg "")
+    set(_gmp_tool_env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}")
     if (CMAKE_CROSSCOMPILING)
         # TOOLCHAIN_PREFIX should be defined in the toolchain file
         set(_cross_compile_arg --host=${TOOLCHAIN_PREFIX})
+    endif ()
+    if (ANDROID)
+        # The bare NDK clang targets the host; the per-API wrappers (deps/deps-android.cmake) do not.
+        set(_gmp_tool_env "CC=${ANDROID_AUTOTOOLS_CC}" "CXX=${ANDROID_AUTOTOOLS_CXX}"
+                          "AR=${CMAKE_AR}" "RANLIB=${CMAKE_RANLIB}" "STRIP=${CMAKE_STRIP}")
+        set(_gmp_build_tgt "--build=x86_64-pc-linux-gnu")
     endif ()
 
     ExternalProject_Add(dep_GMP
@@ -65,7 +72,7 @@ else ()
         DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/GMP
         PATCH_COMMAND git apply ${GMP_DIRECTORY_FLAG} --verbose ${CMAKE_CURRENT_LIST_DIR}/0001-GMP_GCC15.patch
         BUILD_IN_SOURCE ON
-        CONFIGURE_COMMAND  env "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --enable-shared=no --enable-cxx=yes --enable-static=yes "--prefix=${DESTDIR}" ${_gmp_build_tgt}
+        CONFIGURE_COMMAND  env ${_gmp_tool_env} "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --enable-shared=no --enable-cxx=yes --enable-static=yes "--prefix=${DESTDIR}" ${_gmp_build_tgt}
         BUILD_COMMAND     make -j${NPROC}
         INSTALL_COMMAND   make install
     )

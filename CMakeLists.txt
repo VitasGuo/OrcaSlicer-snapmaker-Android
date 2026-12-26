@@ -750,7 +750,10 @@ if (APPLE)
     # AGL was removed from the macOS 26 SDK. CMake 3.28 FindOpenGL still treats AGL as GLU.
     set(OPENGL_glu_LIBRARY "" CACHE FILEPATH "Do not link AGL (removed in macOS 26 SDK)")
 endif ()
+# OpenGL / GLEW / GLFW belong to the GUI stack; the engine-only (Android) build links none of them.
+if (SLIC3R_GUI)
 find_package(OpenGL REQUIRED)
+endif ()
 
 set(GLEW_ROOT "${CMAKE_PREFIX_PATH}")
 message("GLEW_ROOT: ${GLEW_ROOT}")
@@ -760,9 +763,11 @@ if (SLIC3R_STATIC AND NOT SLIC3R_STATIC_EXCLUDE_GLEW)
     set(GLEW_VERBOSE ON)
 endif()
 
+if (SLIC3R_GUI)
 find_package(GLEW REQUIRED)
 
 find_package(glfw3 REQUIRED)
+endif ()
 
 # Find the Cereal serialization library
 find_package(cereal REQUIRED)

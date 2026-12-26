@@ -4,6 +4,11 @@ else ()
     set(_use_IPP "-DWITH_IPP=OFF")
 endif ()
 
+set(_android_opts "")
+if (ANDROID)
+    set(_android_opts -DBUILD_ANDROID_PROJECTS=OFF -DBUILD_ANDROID_EXAMPLES=OFF -DBUILD_ANDROID_SERVICE=OFF -DBUILD_ANDROID_CAMERA_WRAPPER=OFF)
+endif ()
+
 if (IN_GIT_REPO)
     set(OpenCV_DIRECTORY_FLAG --directory ${BINARY_DIR_REL}/dep_OpenCV-prefix/src/dep_OpenCV)
 endif ()
@@ -15,6 +20,7 @@ Snapmaker_Orca_add_cmake_project(OpenCV
     DEPENDS ${JPEG_PKG}
     CMAKE_ARGS
     -DBUILD_SHARED_LIBS=0
+       ${_android_opts}
        -DBUILD_PERE_TESTS=OFF
        -DBUILD_TESTS=OFF
        -DBUILD_opencv_python_tests=OFF

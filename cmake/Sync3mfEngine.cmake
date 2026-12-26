@@ -5,6 +5,13 @@ get_filename_component(_repository "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(_sub_path "src/projectcore/3mf_engine")
 set(_kernel "${_repository}/${_sub_path}")
 
+# Vendored mode (this Android fork): the kernel is committed as regular files and .gitmodules is
+# gone, so there is nothing to fetch. See android/submodules.lock for the recorded revision.
+if (EXISTS "${_kernel}/CMakeLists.txt" AND NOT EXISTS "${_repository}/.gitmodules")
+    message(STATUS "U1C kernel: vendored at ${_sub_path} (see android/submodules.lock)")
+    return()
+endif ()
+
 # Serialize submodule updates from concurrent configurations of the same source tree.
 if(WIN32)
     set(_lock_root "$ENV{TEMP}")
