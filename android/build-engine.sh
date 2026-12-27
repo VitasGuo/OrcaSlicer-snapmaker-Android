@@ -9,6 +9,7 @@ set -e
 ABI=${1:-arm64-v8a}
 source "$(cd "$(dirname "$0")" && pwd)/env.sh"
 require_ndk
+source "$R/android/configure-engine.sh"
 
 PREFIX="$DEPS_ROOT/$ABI/usr/local"
 if [ ! -d "$PREFIX/include" ]; then
@@ -18,46 +19,7 @@ fi
 
 B="$R/build/engine-$ABI"
 if [ -z "$SKIP_CONFIGURE" ]; then
-    # OpenCV installs into the Android SDK layout (sdk/native/jni[/abi-<abi>]), not lib/cmake/opencv4,
-    # so CMAKE_PREFIX_PATH alone cannot find it (CI run 52026958528).
-    OPENCV_DIR="$PREFIX/sdk/native/jni"
-    [ -d "$OPENCV_DIR/abi-$ABI" ] && OPENCV_DIR="$OPENCV_DIR/abi-$ABI"
-
-    # OpenCV 4.6 builds its own libjpeg-turbo even with -DBUILD_JPEG=OFF (the Android path forces it),
-    # and the SDK layout links that archive into opencv_imgcodecs. Linking the engine then pulls both
-    # jpeg implementations and ld.lld stops at "duplicate symbol: jpeg_stdio_dest" (run 52032281037).
-    # Orca's own libjpeg.a provides the same API, so drop OpenCV's copy from its CMake package files.
-    python3 - "$PREFIX" <<'PY'
-import pathlib, re, sys
-prefix = pathlib.Path(sys.argv[1])
-replacement = str(prefix / "lib" / "libjpeg.a")
-rewritten = 0
-for cfg in prefix.glob("sdk/native/jni/**/OpenCVModules*.cmake"):
-    text = cfg.read_text()
-    new = re.sub(r"[^;\s\"]*liblibjpeg-turbo\.a", replacement, text)
-    if new != text:
-        cfg.write_text(new)
-        rewritten += 1
-print(f"opencv: pointed bundled libjpeg-turbo at {replacement} in {rewritten} package file(s)")
-PY
-
-    # SLIC3R_STATIC=ON keeps BOOST_LOG_DYN_LINK undefined: the dependency prefix is static archives, and
-    # the DLL namespace (v2_mt_posix) does not exist in libboost_log.a, only v2s_mt_posix (run 52034695639).
-    cmake -S "$R" -B "$B" -G Ninja \
-        -DCMAKE_TOOLCHAIN_FILE="$ANDROID_TOOLCHAIN" \
-        -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_PREFIX_PATH="$PREFIX" \
-        -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
-        -DOpenCV_DIR="$OPENCV_DIR" \
-        -DSLIC3R_GUI=OFF \
-        -DSLIC3R_SENTRY=OFF \
-        -DSLIC3R_PCH=OFF \
-        -DSLIC3R_BUILD_PERF_TEST=ON \
-        -DSLIC3R_STATIC_EXCLUDE_CURL=ON \
-        -DBUILD_TESTS=OFF \
-        -DSLIC3R_STATIC=ON \
-        -DCMAKE_INSTALL_PREFIX="$PREFIX"
+    configure_engine "$ABI" "$B" -DSLIC3R_BUILD_PERF_TEST=ON
 fi
 
 cmake --build "$B" -j "$JOBS" --target slicer_perf_test

@@ -1,8 +1,9 @@
 name: android-engine
 
-# M0 gate for the Android baseline: cross-compile the engine (libslic3r + U1C kernel + the headless
-# slicer CLI) with the Android NDK. The dependency superbuild is the expensive half, so it is cached
-# by content hash of deps/ and only rebuilt when a recipe changes.
+# Android CI for the port: cross-compile the engine (libslic3r + U1C kernel) with the Android NDK and
+# package it into the Compose app — the APK the port is tested with — plus the headless slicer CLI that
+# proves the engine on its own. The dependency superbuild is the expensive half, so it is cached by
+# content hash of deps/ and only rebuilt when a recipe changes.
 #
 # orcaslicer-android, which this baseline follows, has no CI at all: its author builds locally with
 # fixed scripts (NDK 29.0.14206865, API 28, `ninja -j1` for deps because the machine OOMs otherwise,
@@ -104,11 +105,11 @@ jobs:
             build/deps-${{ inputs.abi || 'arm64-v8a' }}
           key: deps-partial-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}-${{ github.run_id }}
 
-  engine:
-    name: engine
+  app:
+    name: app
     needs: deps
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
@@ -127,7 +128,39 @@ jobs:
           key: deps-${{ env.NDK_VERSION }}-${{ inputs.abi || 'arm64-v8a' }}-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}
           fail-on-cache-miss: true
 
-      - name: Build the engine and the slicer CLI
+      - name: Install JDK 17, Android SDK and Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The SDK is only needed by Gradle (compileSdk 34); the engine cross-compiles with the NDK alone.
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install platform 34 and build-tools
+        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      # One configure, two targets: build-app.sh reconfigures the same build dir (adding the JNI target)
+      # so libslic3r is compiled once, and the CLI build below stays incremental.
+      - name: Build the APK
+        run: android/build-app.sh "${{ inputs.abi || 'arm64-v8a' }}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapmaker-orca-${{ inputs.abi || 'arm64-v8a' }}-apk
+          path: android/app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build the slicer CLI (reuses the configured build dir)
+        env:
+          SKIP_CONFIGURE: "1"
         run: android/build-engine.sh "${{ inputs.abi || 'arm64-v8a' }}"
 
       - name: Upload slicer_perf_test

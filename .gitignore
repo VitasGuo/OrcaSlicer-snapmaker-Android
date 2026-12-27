@@ -69,3 +69,10 @@ CLAUDE.md
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Android app (android/app): Gradle outputs and the staged native library / profile payload
+/android/app/staging/
+/android/app/.gradle/
+/android/app/build/
+/android/app/app/build/
+/android/app/local.properties
