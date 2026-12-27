@@ -32,6 +32,18 @@ class Engine(private val context: Context) {
 
     fun presets(): JSONObject = unwrap(Native.presets())
 
+    fun selectPreset(kind: String, name: String): JSONObject = unwrap(Native.selectPreset(kind, name))
+
+    fun config(): JSONObject = unwrap(Native.config())
+
+    fun setConfig(key: String, value: String): JSONObject = unwrap(Native.setConfig(key, value))
+
+    fun importModel(file: File): JSONObject = unwrap(Native.importModel(file.absolutePath))
+
+    fun model(): JSONObject = unwrap(Native.model())
+
+    fun clearModel(): JSONObject = unwrap(Native.clearModel())
+
     private fun unzip(input: java.io.InputStream, destination: File) {
         ZipInputStream(input.buffered(1 shl 16)).use { zip ->
             val buffer = ByteArray(1 shl 16)
