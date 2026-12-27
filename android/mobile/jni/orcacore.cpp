@@ -24,10 +24,12 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
 
+// libslic3r's headers alias `fs` to boost::filesystem at global scope, so the std::filesystem alias
+// has to stay inside this translation unit's anonymous namespace (as src/slicer_perf_test/U1Config.cpp does).
+namespace {
+
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-namespace {
 
 constexpr const char *LOG_TAG = "orcacore";
 
