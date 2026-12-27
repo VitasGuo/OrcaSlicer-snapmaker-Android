@@ -146,6 +146,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+          # The workspace contains the dependency sources, including OpenCV's own gradle-wrapper.jar,
+          # which is not in the action's checksum database.
+          validate-wrappers: false
 
       # One configure, two targets: build-app.sh reconfigures the same build dir (adding the JNI target)
       # so libslic3r is compiled once, and the CLI build below stays incremental.
