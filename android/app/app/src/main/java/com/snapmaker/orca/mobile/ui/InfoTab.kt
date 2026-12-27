@@ -32,6 +32,14 @@ fun InfoTab(app: AppState) {
         "兼容替换" to info.optString("substitutions"),
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        app.lastError?.let { message ->
+            Text(
+                "上次错误：$message",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+            )
+        }
         rows.forEach { (label, value) ->
             Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -26,6 +26,8 @@ class AppState(private val context: Context) {
 
     var status by mutableStateOf("启动中…")
     var error by mutableStateOf<String?>(null)
+    /** Last failure, kept for the 信息 tab: a snackbar is gone before a long message can be read. */
+    var lastError by mutableStateOf<String?>(null)
     var toast by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
     var info by mutableStateOf<JSONObject?>(null)
@@ -103,6 +105,7 @@ class AppState(private val context: Context) {
             } catch (t: Throwable) {
                 Log.e("SnapmakerOrca", failure, t)
                 error = "$failure：${t.message ?: t.toString()}"
+                lastError = error
             } finally {
                 busy = false
             }

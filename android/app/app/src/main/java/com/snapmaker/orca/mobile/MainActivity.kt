@@ -65,8 +65,9 @@ private fun AppScreen(app: AppState) {
 
     LaunchedEffect(app.toast, app.error) {
         val message = app.error ?: app.toast ?: return@LaunchedEffect
-        snackbar.showSnackbar(message)
+        // Clear first: otherwise the state write cancels this very effect while the snackbar is shown.
         if (app.error != null) app.error = null else app.toast = null
+        snackbar.showSnackbar(message)
     }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
