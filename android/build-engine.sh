@@ -62,6 +62,18 @@ fi
 
 cmake --build "$B" -j "$JOBS" --target slicer_perf_test
 
+# The Release binary keeps symbols and statically links the dependency archives (~830 MB); strip it so
+# the artifact is small enough to push to a phone.
+BIN="$B/src/slicer_perf_test/slicer_perf_test"
+STRIP="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+if [ -x "$STRIP" ]; then
+    before=$(du -h "$BIN" | cut -f1)
+    "$STRIP" "$BIN"
+    echo "stripped $BIN: $before -> $(du -h "$BIN" | cut -f1)"
+else
+    echo "llvm-strip not found, leaving $BIN unstripped" >&2
+fi
+
 echo
 echo "engine built: $B/src/slicer_perf_test/slicer_perf_test"
 echo "next: adb push it with resources and run it on a device, e.g."
