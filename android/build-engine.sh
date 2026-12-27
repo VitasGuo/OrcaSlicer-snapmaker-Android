@@ -18,12 +18,17 @@ fi
 
 B="$R/build/engine-$ABI"
 if [ -z "$SKIP_CONFIGURE" ]; then
+    # OpenCV installs into the Android SDK layout (sdk/native/jni[/abi-<abi>]), not lib/cmake/opencv4,
+    # so CMAKE_PREFIX_PATH alone cannot find it (CI run 52026958528).
+    OPENCV_DIR="$PREFIX/sdk/native/jni"
+    [ -d "$OPENCV_DIR/abi-$ABI" ] && OPENCV_DIR="$OPENCV_DIR/abi-$ABI"
     cmake -S "$R" -B "$B" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_TOOLCHAIN" \
         -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="$PREFIX" \
         -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
+        -DOpenCV_DIR="$OPENCV_DIR" \
         -DSLIC3R_GUI=OFF \
         -DSLIC3R_SENTRY=OFF \
         -DSLIC3R_PCH=OFF \
