@@ -52,6 +52,17 @@ android/build-app.sh arm64-v8a     # 需要 deps + Android SDK + JDK 17 + gradle
 GLES 3D 视图、wx 桩、117 个 core cpp、JSON 布局生成、Python 插件、设备/云界面、多 ABI（只 arm64-v8a）、
 切片的 UI 入口。资源只打包 Snapmaker 预设（图片/床模型/其余 56 家厂商都不进 APK）。
 
+### M1 实测（run 52061801454，commit 34c602c058）
+
+| 产物 | 大小 | 说明 |
+|---|---|---|
+| `app-debug.apk` | 50 MB | 139 个条目：`classes.dex` 16.2 MB、`liborcacore.so` 61.3 MB、`libc++_shared.so` 8.9 MB、`assets/resources.zip` 0.5 MB |
+| `liborcacore.so` | 61.3 MB（strip 后） | 静态链进 libslic3r + Boost/TBB/CGAL/OCCT/OpenCV 的必然结果 |
+| `resources.zip` | 0.5 MB | 628 个 Snapmaker 预设 json |
+
+app 作业耗时：恢复依赖缓存 → 出 APK 约 30 分钟（`JOBS=2`，libslic3r 一次编译约 22 分钟，Gradle 约 3 分钟）。
+`libc++_shared.so` 还没 strip、`liborcacore.so` 没做 `--exclude-libs`，这两项是下一版缩体积的最直接手段。
+
 ## 基线
 
 - 上游：`Snapmaker/OrcaSlicer`，提交 `4f3c591d20`（2026-12-24，`release_2.5.0` 合并进 `main`）。
