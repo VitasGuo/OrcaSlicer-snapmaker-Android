@@ -165,6 +165,11 @@ set(OPENVDB_FIND_MODULE_PATH "" CACHE PATH "Path to OpenVDB installation's find 
 set(SLIC3R_GTK "2" CACHE STRING "GTK version to use with wxWidgets on Linux")
 
 set(IS_CROSS_COMPILE FALSE)
+# Android (and any other toolchain-file build) executes no host-side tools: the encoding check would
+# try to run a target-arch binary and fail with "code=126" (CI run 52031486229).
+if (CMAKE_CROSSCOMPILING AND NOT APPLE)
+    set(IS_CROSS_COMPILE TRUE)
+endif ()
 
 option (COLORED_OUTPUT "Always produce ANSI-colored output (GNU/Clang only)." OFF)
 if (${COLORED_OUTPUT})
