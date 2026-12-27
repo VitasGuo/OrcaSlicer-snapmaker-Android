@@ -52,8 +52,11 @@ PY
         -DSLIC3R_SENTRY=OFF \
         -DSLIC3R_PCH=OFF \
         -DSLIC3R_BUILD_PERF_TEST=ON \
+        # The deps are static archives; SLIC3R_STATIC=ON is what stops the build from defining
+        # BOOST_LOG_DYN_LINK, whose absence of a DLL namespace mismatch we hit in run 52034695639.
+        -DSLIC3R_STATIC_EXCLUDE_CURL=ON \
         -DBUILD_TESTS=OFF \
-        -DSLIC3R_STATIC=OFF \
+        -DSLIC3R_STATIC=ON \
         -DCMAKE_INSTALL_PREFIX="$PREFIX"
 fi
 
