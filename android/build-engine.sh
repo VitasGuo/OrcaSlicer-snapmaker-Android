@@ -22,6 +22,25 @@ if [ -z "$SKIP_CONFIGURE" ]; then
     # so CMAKE_PREFIX_PATH alone cannot find it (CI run 52026958528).
     OPENCV_DIR="$PREFIX/sdk/native/jni"
     [ -d "$OPENCV_DIR/abi-$ABI" ] && OPENCV_DIR="$OPENCV_DIR/abi-$ABI"
+
+    # OpenCV 4.6 builds its own libjpeg-turbo even with -DBUILD_JPEG=OFF (the Android path forces it),
+    # and the SDK layout links that archive into opencv_imgcodecs. Linking the engine then pulls both
+    # jpeg implementations and ld.lld stops at "duplicate symbol: jpeg_stdio_dest" (run 52032281037).
+    # Orca's own libjpeg.a provides the same API, so drop OpenCV's copy from its CMake package files.
+    python3 - "$PREFIX" <<'PY'
+import pathlib, re, sys
+prefix = pathlib.Path(sys.argv[1])
+replacement = str(prefix / "lib" / "libjpeg.a")
+rewritten = 0
+for cfg in prefix.glob("sdk/native/jni/**/OpenCVModules*.cmake"):
+    text = cfg.read_text()
+    new = re.sub(r"[^;\s\"]*liblibjpeg-turbo\.a", replacement, text)
+    if new != text:
+        cfg.write_text(new)
+        rewritten += 1
+print(f"opencv: pointed bundled libjpeg-turbo at {replacement} in {rewritten} package file(s)")
+PY
+
     cmake -S "$R" -B "$B" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_TOOLCHAIN" \
         -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
