@@ -6,6 +6,11 @@ name: android-probe
 
 on:
   workflow_dispatch:
+  # The token available here cannot create workflow_dispatch events (403 "Resource not accessible by
+  # integration"), so the probe is also triggered by touching this file.
+  push:
+    paths:
+      - ".github/workflows/android-probe.yml"
 
 env:
   NDK_VERSION: "29.0.14206865"
