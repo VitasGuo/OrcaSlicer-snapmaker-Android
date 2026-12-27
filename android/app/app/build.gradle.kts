@@ -23,13 +23,9 @@ android {
     }
     buildTypes {
         // M1 is a testable APK, not a release: the debug build is signed with the debug keystore,
-        // which is enough to adb install it.
+        // which is enough to adb install it. The release build stays unsigned until the port has a key.
         getByName("debug") { isMinifyEnabled = false }
-        getByName("release") {
-            isMinifyEnabled = false
-            // Unsigned by design until the port gets a release key.
-            signingConfig = signingConfigs.getByName("debug")
-        }
+        getByName("release") { isMinifyEnabled = false }
     }
     sourceSets {
         getByName("main") {

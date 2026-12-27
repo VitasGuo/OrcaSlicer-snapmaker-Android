@@ -135,11 +135,12 @@ jobs:
           java-version: "17"
 
       # The SDK is only needed by Gradle (compileSdk 34); the engine cross-compiles with the NDK alone.
+      # The action's default package list still asks for "tools", which current sdkmanager no longer
+      # ships ("Failed to find package 'tools'"), so the list is spelled out here.
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install platform 34 and build-tools
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

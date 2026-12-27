@@ -1,7 +1,56 @@
-# Android 层（A 路线，M0）
+# Android 层（A 路线：M0 引擎 + M1 APK）
 
 目标：以 Snapmaker 分支为引擎基线，最终把 orcaslicer-android 的移动层（JNI/JSON 桥 + Compose 界面）
-接上来。**当前只做 M0：把引擎在 Android 上单独编出来并切一刀。**
+接上来。**M0** 已达成（引擎在 Android 上编出来并单独可跑）；**M1** 把引擎包进一个可安装的 APK：
+能启动、能显示 Snapmaker 的机型/耗材预设。
+
+## M1 结构与构建
+
+```
+android/
+  configure-engine.sh     # 引擎两种构建共用的 CMake 参数（OpenCV 修补、SLIC3R_STATIC 等）
+  build-engine.sh         # M0：libslic3r + U1C + slicer_perf_test
+  build-app.sh            # M1：liborcacore.so + resources.zip → 暂存 → Gradle 出 APK
+  mobile/
+    CMakeLists.txt        # add_library(orcacore SHARED)（顶层 -DSLIC3R_BUILD_MOBILE_JNI=ON 才进来）
+    jni/orcacore.cpp      # JNI：init(resources, data) / presets()
+    make_resources_zip.py # 只打包 Snapmaker 目录（628 个 json，0.6 MiB）
+  app/                    # Gradle 工程：AGP 8.5.2 / Kotlin 1.9.24 / Compose BOM 2024.09.00
+    app/src/main/java/com/snapmaker/orca/mobile/{MainActivity,engine/{Native,Engine}}.kt
+    app/src/main/AndroidManifest.xml
+```
+
+```sh
+android/build-app.sh arm64-v8a     # 需要 deps + Android SDK + JDK 17 + gradle
+#   APK: android/app/app/build/outputs/apk/debug/app-debug.apk
+```
+
+`build-app.sh` 与 `build-engine.sh` **共用** `build/engine-<abi>`：libslic3r 是耗时大头，APK 构建只是重配
+一次、多编 `orcacore` 一个目标。CI 里因此先 `build-app.sh`、再 `SKIP_CONFIGURE=1 build-engine.sh`。
+
+### native 侧（`mobile/jni/orcacore.cpp`）
+
+不做 wx 桩、不抄参考版 117 个 cpp：M1 只需要引擎的启动流程，而这条流程仓库里已经有一个跑通的 Android
+版本——`src/slicer_perf_test/U1Config.cpp`。`init()` 就是它的最小版：
+
+1. `set_resources_dir/set_data_dir/set_temporary_dir`（后者必须自己建，Android 没有 `/tmp`）；
+2. 把 `<resources>/profiles/*.json` 与 `<resources>/profiles/<Vendor>/**/*.json` 镜像到
+   `<data>/system`——引擎只从这里发现厂商（`PresetBundle::load_system_presets_from_json`）；
+3. `AppConfig::set_variant` 逐个启用预设里声明的 model/variant（没有 vendor 段时所有打印机都不可见，
+   `Preset::set_visible_from_appconfig`），然后再 `load_selections` 一次；
+4. `presets()` 返回 `{printer, prints[], filaments[], printers[]}`，每项带 `visible`。
+
+### Kotlin 侧
+
+- `Engine`：首启（或升级后）把 `assets/resources.zip` 解到 `filesDir/resources`，stamp 用
+  `PackageInfo.lastUpdateTime`（写在解压**之后**，中断的解压下次重来）；数据目录 `filesDir/data`。
+- `MainActivity`：三个 Tab——信息（引擎版本、当前机型、各类预设数、目录）、机型、耗材。只读引擎给的结果，
+  没有设置编辑器。
+
+### 首版砍掉的东西
+
+GLES 3D 视图、wx 桩、117 个 core cpp、JSON 布局生成、Python 插件、设备/云界面、多 ABI（只 arm64-v8a）、
+切片的 UI 入口。资源只打包 Snapmaker 预设（图片/床模型/其余 56 家厂商都不进 APK）。
 
 ## 基线
 
@@ -80,7 +129,8 @@ adb shell /data/local/tmp/slicer_perf_test /data/local/tmp/<model>.3mf --resourc
 1. **deps**：`actions/cache` 两层——`dl-cache/`（源码包，按 `deps/**` 哈希）与 `deps-android/` + `build/deps-<abi>`（构建产物，
    按 NDK 版本 + ABI + `deps/**` + `deps/deps-android.cmake` + `android/submodules.lock` 哈希）。命中就跳过依赖构建。
    `timeout-minutes: 350`（作业上限 360，缓存必须在超时前落盘），`DEPS_JOBS=2`。
-2. **engine**：`fail-on-cache-miss: true` 恢复依赖，编 `slicer_perf_test`，产物上传 artifact。
+2. **app**：`fail-on-cache-miss: true` 恢复依赖 → `build-app.sh`（SDK/NDK/Gradle 8.7/JDK 17）→ 上传 APK → 再
+   `SKIP_CONFIGURE=1 build-engine.sh` 出 `slicer_perf_test` 并上传。一次 configure、一次 libslic3r 编译。
 
 工具链由本地 action `.github/actions/android-toolchain` 安装：NDK 直接下 `android-ndk-r29-linux.zip`（不需要 Android SDK）、
 `pip install cmake==3.31.6 ninja`、`m4`。手动触发可指定 ABI 与 `rebuild_deps`。
