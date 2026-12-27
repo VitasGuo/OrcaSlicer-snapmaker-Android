@@ -1,0 +1,50 @@
+name: android-probe
+
+# Temporary diagnostic workflow for the M0 dependency prefix: the engine fails to link boost::log
+# symbols although libboost_log.a is on the link line, so inspect what actually landed in the cache.
+# workflow_dispatch only -- delete it once the question is answered.
+
+on:
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: "29.0.14206865"
+  CMAKE_DEPS: "3.31.6"
+
+jobs:
+  probe:
+    name: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NDK, CMake, Ninja
+        uses: ./.github/actions/android-toolchain
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          cmake-version: ${{ env.CMAKE_DEPS }}
+
+      - name: Restore built dependency prefix
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            deps-android
+            build/deps-arm64-v8a
+          key: deps-${{ env.NDK_VERSION }}-arm64-v8a-${{ hashFiles('deps/**', 'deps/deps-android.cmake', 'android/submodules.lock') }}
+          fail-on-cache-miss: true
+
+      - name: Probe boost log archive
+        run: |
+          P=deps-android/arm64-v8a/usr/local
+          set -x
+          ls -l "$P/lib"/libboost_log*.a "$P/lib"/libboost_thread.a
+          file "$P/lib/libboost_log.a"
+          head -c 16 "$P/lib/libboost_log.a" | od -c | head -2
+          echo "members: $(ar t "$P/lib/libboost_log.a" 2>/dev/null | wc -l)"
+          ar t "$P/lib/libboost_log.a" 2>/dev/null | head -5
+          echo "v2_mt_posix defined: $(nm -C --defined-only "$P/lib/libboost_log.a" 2>/dev/null | grep -c 'v2_mt_posix')"
+          echo "v2s defined: $(nm -C --defined-only "$P/lib/libboost_log.a" 2>/dev/null | grep -c 'v2s')"
+          nm -C --defined-only "$P/lib/libboost_log.a" 2>/dev/null | grep 'core::get' | head -5
+          echo "--- thread archive ---"
+          echo "thread v2_mt_posix defined: $(nm -C --defined-only "$P/lib/libboost_thread.a" 2>/dev/null | grep -c 'v2_mt_posix')"
