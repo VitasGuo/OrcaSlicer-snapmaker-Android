@@ -76,3 +76,7 @@ __pycache__/
 /android/app/build/
 /android/app/app/build/
 /android/app/local.properties
+
+# Distribution artifacts (the APK ships on the dist/apk branch, not on main)
+*.apk
+/artifacts/
