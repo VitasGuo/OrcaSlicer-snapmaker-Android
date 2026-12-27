@@ -41,6 +41,8 @@ for cfg in prefix.glob("sdk/native/jni/**/OpenCVModules*.cmake"):
 print(f"opencv: pointed bundled libjpeg-turbo at {replacement} in {rewritten} package file(s)")
 PY
 
+    # SLIC3R_STATIC=ON keeps BOOST_LOG_DYN_LINK undefined: the dependency prefix is static archives, and
+    # the DLL namespace (v2_mt_posix) does not exist in libboost_log.a, only v2s_mt_posix (run 52034695639).
     cmake -S "$R" -B "$B" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_TOOLCHAIN" \
         -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
@@ -52,8 +54,6 @@ PY
         -DSLIC3R_SENTRY=OFF \
         -DSLIC3R_PCH=OFF \
         -DSLIC3R_BUILD_PERF_TEST=ON \
-        # The deps are static archives; SLIC3R_STATIC=ON is what stops the build from defining
-        # BOOST_LOG_DYN_LINK, whose absence of a DLL namespace mismatch we hit in run 52034695639.
         -DSLIC3R_STATIC_EXCLUDE_CURL=ON \
         -DBUILD_TESTS=OFF \
         -DSLIC3R_STATIC=ON \
