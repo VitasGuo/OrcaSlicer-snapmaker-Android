@@ -76,8 +76,10 @@ fi
 
 echo
 echo "engine built: $B/src/slicer_perf_test/slicer_perf_test"
-echo "next: adb push it with resources and run it on a device, e.g."
+echo "next: adb push it with resources and run it on a device. The binary links libc++_shared.so," 
+echo "(ANDROID_STL=c++_shared) which is not in /system, so push it too:"
+echo "  adb push \"$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so\" /data/local/tmp/"
 echo "  adb push $B/src/slicer_perf_test/slicer_perf_test /data/local/tmp/"
 echo "  adb push <model>.3mf /data/local/tmp/"
 echo "  adb push $R/resources /data/local/tmp/resources"
-echo "  adb shell /data/local/tmp/slicer_perf_test /data/local/tmp/<model>.3mf --resources /data/local/tmp/resources"
+echo "  adb shell 'LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/slicer_perf_test /data/local/tmp/<model>.3mf --resources /data/local/tmp/resources'"
