@@ -209,7 +209,9 @@ json set_config_value(const std::string &key, const std::string &value)
     const Slic3r::DynamicPrintConfig config = effective_config();
     if (config.option(key) == nullptr)
         throw std::runtime_error("unknown parameter: " + key);
-    g_overrides.set_deserialize(key, value);
+    // This Orca vintage requires a substitution context; EnableSilent makes unknown values non-fatal.
+    Slic3r::ConfigSubstitutionContext substitutions(Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent);
+    g_overrides.set_deserialize(key, value, substitutions);
     return config_snapshot();
 }
 
