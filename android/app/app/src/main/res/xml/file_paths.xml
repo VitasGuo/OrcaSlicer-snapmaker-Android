@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sliced G-code lives in filesDir/data/gcode; the file provider is what lets the share sheet
+     (and any file manager) read exactly that directory and nothing else. -->
+<paths>
+    <files-path name="gcode" path="data/gcode/" />
+</paths>

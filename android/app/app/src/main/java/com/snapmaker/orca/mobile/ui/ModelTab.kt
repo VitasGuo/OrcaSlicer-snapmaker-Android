@@ -174,6 +174,12 @@ private fun SliceSection(app: AppState) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            OutlinedButton(
+                onClick = { app.shareGcodeFile(result.optString("gcode")) },
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                Text("分享 G-code")
+            }
         }
         Text(
             "切完到「预览」页逐层看路径；G-code 另存与分享是 M2.5。",

@@ -48,9 +48,10 @@ object Native {
     /** Ask the running slice to stop. */
     external fun cancelSlice(): String
 
-    /** Layers of the last slice: {"layers":[z...],"segments":[count...],"bed":[minx,miny,maxx,maxy],"kinds":[...]}. */
+    // Layers of the last slice: z per layer, segment count per layer, bed bbox [minx,miny,maxx,maxy],
+    // and the legend of the kind indices.
     external fun previewInfo(): String
 
-    /** One layer as {"z":...,"segments":[x0,y0,x1,y1,...],"kinds":[kind...]}. */
+    // One layer: z, segments as x0,y0,x1,y1..., kinds one byte per segment.
     external fun previewLayer(index: Int): String
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.snapmaker.orca.mobile.engine.Engine
+import com.snapmaker.orca.mobile.ui.shareGcode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -145,8 +146,18 @@ class AppState(private val context: Context) {
         scope.launch { withContext(Dispatchers.IO) { engine.cancelSlice() } }
     }
 
-    /** Loads one layer's segments, cached: dragging the slider re-visits the same layers constantly. */
-    fun loadPreview(index: Int) {
+    /** System share sheet for the sliced G-code; failures stay visible like any other engine error. */
+    fun shareGcodeFile(path: String) {
+        try {
+            shareGcode(context, path)
+        } catch (t: Throwable) {
+            Log.e("SnapmakerOrca", "分享失败", t)
+            lastError = "分享失败：${t.message ?: t.toString()}"
+            error = lastError
+        }
+    }
+
+    /** Loads one layer's segments, cached: dragging the slider re-visits the same layers constantly. */    fun loadPreview(index: Int) {
         previewCache[index]?.let {
             previewLayer = it
             return
