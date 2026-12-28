@@ -29,4 +29,22 @@ object Native {
     external fun model(): String
 
     external fun clearModel(): String
+
+    /** Per-object bed fit: {"all_fit":bool,"bed_size":[x,y,z],"objects":[{"name","inside_bed","height_ok"}]}. */
+    external fun bedFit(): String
+
+    /** Move / rotate (degrees around Z) / scale one object, then drop it onto the bed. */
+    external fun transformModel(index: Int, dx: Double, dy: Double, dz: Double, rotate: Double, scale: Double): String
+
+    /** Grid-arrange every object inside printable_area; answers like bedFit() with "ok". */
+    external fun arrange(): String
+
+    /** Slice with the current presets. Blocking, tens of seconds; poll sliceStatus() meanwhile. */
+    external fun slice(): String
+
+    /** Lock-free progress read, usable while slice() is running. */
+    external fun sliceStatus(): String
+
+    /** Ask the running slice to stop. */
+    external fun cancelSlice(): String
 }

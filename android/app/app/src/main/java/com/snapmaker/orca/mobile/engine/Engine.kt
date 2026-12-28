@@ -44,6 +44,19 @@ class Engine(private val context: Context) {
 
     fun clearModel(): JSONObject = unwrap(Native.clearModel())
 
+    fun bedFit(): JSONObject = unwrap(Native.bedFit())
+
+    fun transformModel(index: Int, dx: Double, dy: Double, dz: Double, rotate: Double, scale: Double): JSONObject =
+        unwrap(Native.transformModel(index, dx, dy, dz, rotate, scale))
+
+    fun arrange(): JSONObject = unwrap(Native.arrange())
+
+    fun slice(): JSONObject = unwrap(Native.slice())
+
+    fun sliceStatus(): JSONObject = unwrap(Native.sliceStatus())
+
+    fun cancelSlice(): JSONObject = unwrap(Native.cancelSlice())
+
     private fun unzip(input: java.io.InputStream, destination: File) {
         ZipInputStream(input.buffered(1 shl 16)).use { zip ->
             val buffer = ByteArray(1 shl 16)

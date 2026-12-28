@@ -10,8 +10,12 @@
 
 #include <android/log.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -21,9 +25,11 @@
 #include "nlohmann/json.hpp"
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 
@@ -48,6 +54,20 @@ std::unique_ptr<Slic3r::Model>        g_model;
 // The UI's parameter edits, applied on top of the selected presets. Keeping them here instead of
 // writing into the presets keeps "reset to preset" free: dropping this config is the reset.
 Slic3r::DynamicPrintConfig g_overrides;
+
+// M2.3 slicing runs for tens of seconds on a phone, so its progress is read without the engine lock:
+// the UI polls these, the engine mutex stays held by whichever thread is slicing.
+std::atomic<bool>        g_slice_running{false};
+std::atomic<int>         g_slice_percent{0};
+std::atomic<Slic3r::Print *> g_running_print{nullptr};
+std::mutex               g_stage_mutex;
+std::string              g_slice_stage = "空闲";
+
+void set_stage(const std::string &stage)
+{
+    std::lock_guard<std::mutex> lock(g_stage_mutex);
+    g_slice_stage = stage;
+}
 
 std::string to_std(JNIEnv *env, jstring value)
 {
@@ -270,6 +290,241 @@ json clear_model()
     return describe_model();
 }
 
+// ── M2.2 摆放 ───────────────────────────────────────────────────────────────
+
+struct Bed
+{
+    std::vector<Slic3r::Vec2d> polygon;
+    double min_x{0}, min_y{0}, max_x{0}, max_y{0}, height{0};
+};
+
+Bed bed_of(const Slic3r::DynamicPrintConfig &config)
+{
+    const auto *area = config.opt<Slic3r::ConfigOptionPoints>("printable_area");
+    if (area == nullptr || area->values.empty())
+        throw std::runtime_error("printable_area is missing from the printer preset");
+    Bed bed;
+    bed.min_x = bed.min_y = std::numeric_limits<double>::max();
+    bed.max_x = bed.max_y = std::numeric_limits<double>::lowest();
+    for (const Slic3r::Vec2d &point : area->values) {
+        bed.polygon.push_back(point);
+        bed.min_x = std::min(bed.min_x, point.x());
+        bed.min_y = std::min(bed.min_y, point.y());
+        bed.max_x = std::max(bed.max_x, point.x());
+        bed.max_y = std::max(bed.max_y, point.y());
+    }
+    bed.height = config.has("max_print_height") ? config.opt_float("max_print_height") : 0.0;
+    return bed;
+}
+
+// Ray casting: a rectangular footprint is inside only if all four corners are, which is what a circular
+// bed needs (a bounding-box test would accept parts hanging over the arc).
+bool inside_polygon(const std::vector<Slic3r::Vec2d> &polygon, double x, double y)
+{
+    bool inside = false;
+    for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const Slic3r::Vec2d &a = polygon[i];
+        const Slic3r::Vec2d &b = polygon[j];
+        if (((a.y() > y) != (b.y() > y)) && (x < (b.x() - a.x()) * (y - a.y()) / (b.y() - a.y()) + a.x()))
+            inside = !inside;
+    }
+    return inside;
+}
+
+json footprint_state(const Slic3r::BoundingBoxf3 &box, const Bed &bed)
+{
+    json result;
+    const double corners[4][2] = {{box.min.x(), box.min.y()}, {box.max.x(), box.min.y()},
+                                  {box.min.x(), box.max.y()}, {box.max.x(), box.max.y()}};
+    bool inside = true;
+    for (const auto &corner : corners)
+        inside = inside && inside_polygon(bed.polygon, corner[0], corner[1]);
+    result["inside_bed"] = inside;
+    result["height_ok"]  = bed.height <= 0.0 || box.max.z() <= bed.height + 1e-6;
+    return result;
+}
+
+json bed_fit()
+{
+    if (!g_model)
+        return json{{"loaded", false}};
+    const Bed bed = bed_of(effective_config());
+    json objects  = json::array();
+    bool all_fit  = true;
+    for (const Slic3r::ModelObject *object : g_model->objects) {
+        json item = footprint_state(object->bounding_box_approx(), bed);
+        item["name"] = object->name;
+        all_fit = all_fit && item["inside_bed"].get<bool>() && item["height_ok"].get<bool>();
+        objects.push_back(std::move(item));
+    }
+    json result;
+    result["loaded"]   = true;
+    result["all_fit"]  = all_fit;
+    result["bed_size"] = {bed.max_x - bed.min_x, bed.max_y - bed.min_y, bed.height};
+    result["objects"]  = std::move(objects);
+    return result;
+}
+
+Slic3r::ModelObject *object_at(int index)
+{
+    if (!g_model)
+        throw std::runtime_error("no model loaded");
+    if (index < 0 || index >= int(g_model->objects.size()))
+        throw std::runtime_error("object index out of range: " + std::to_string(index));
+    return g_model->objects[size_t(index)];
+}
+
+// Rotation and scaling act on the model's own frame: ModelVolume::rotate takes radians and
+// ModelObject::rotate recenters the object, which is why every path ends with ensure_on_bed().
+json transform_model(int index, double dx, double dy, double dz, double rotate_deg, double scale)
+{
+    Slic3r::ModelObject *object = object_at(index);
+    if (rotate_deg != 0.0) {
+        constexpr double kPi = 3.14159265358979323846;
+        object->rotate(rotate_deg * kPi / 180.0, Slic3r::Z);
+    }
+    if (scale > 0.0 && std::abs(scale - 1.0) > 1e-9)
+        object->scale(scale);
+    if (dx != 0.0 || dy != 0.0 || dz != 0.0)
+        object->translate(dx, dy, dz);
+    // Numbers in, geometry out: never leave a part floating or below the bed.
+    object->ensure_on_bed();
+    return describe_model();
+}
+
+// There is no libnest2d arranger in this branch, so "auto arrange" is a grid over the bed: predictable
+// and enough for the common case of a handful of parts.
+json arrange_model()
+{
+    if (!g_model)
+        throw std::runtime_error("no model loaded");
+    const Bed bed = bed_of(effective_config());
+    constexpr double spacing = 3.0;
+    double cursor_x = bed.min_x, cursor_y = bed.min_y, row_height = 0.0;
+    for (Slic3r::ModelObject *object : g_model->objects) {
+        object->ensure_on_bed();
+        const Slic3r::BoundingBoxf3 box = object->bounding_box_approx();
+        if (box.size().x() > bed.max_x - bed.min_x || box.size().y() > bed.max_y - bed.min_y)
+            throw std::runtime_error("object is larger than the bed: " + object->name);
+        if (cursor_x + box.size().x() > bed.max_x + 1e-6 && row_height > 0.0) {
+            cursor_x = bed.min_x;
+            cursor_y += row_height + spacing;
+            row_height = 0.0;
+        }
+        object->translate_instances(Slic3r::Vec3d(cursor_x - box.min.x(), cursor_y - box.min.y(), 0.0));
+        cursor_x += box.size().x() + spacing;
+        row_height = std::max(row_height, box.size().y());
+    }
+    json result  = bed_fit();
+    result["ok"] = true;
+    return result;
+}
+
+// ── M2.3 切片 ───────────────────────────────────────────────────────────────
+
+json slice_model()
+{
+    if (!g_model)
+        throw std::runtime_error("no model loaded");
+    if (g_slice_running.load())
+        throw std::runtime_error("a slice is already running");
+
+    const Slic3r::DynamicPrintConfig config = effective_config();
+    const fs::path gcode_dir = fs::path(Slic3r::data_dir()) / "gcode";
+    std::error_code ec;
+    fs::create_directories(gcode_dir, ec);
+    const fs::path gcode_path = gcode_dir / "snapmaker.gcode";
+
+    g_slice_percent.store(0);
+    g_slice_running.store(true);
+    set_stage("准备切片");
+
+    try {
+        Slic3r::Print print;
+        print.set_status_callback([](const Slic3r::PrintBase::SlicingStatus &status) {
+            g_slice_percent.store(status.percent);
+            set_stage(status.text);
+        });
+        print.is_BBL_printer() = false;
+        print.apply(*g_model, config);
+        // Global tables the toolpath generator reads; the perf test sets them the same way.
+        Slic3r::Model::setExtruderParams(
+            config, int(config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values.size()));
+        Slic3r::Model::setPrintSpeedTable(config, print.config());
+
+        const Slic3r::StringObjectException validation = print.validate();
+        if (!validation.string.empty())
+            throw std::runtime_error("切片前校验失败：" + validation.string);
+
+        g_running_print.store(&print);
+        print.process();
+        g_running_print.store(nullptr);
+
+        set_stage("导出 G-code");
+        Slic3r::GCodeProcessorResult result{};
+        const std::string gcode_file = print.export_gcode(gcode_path.string(), &result, nullptr);
+
+        const auto &statistics = result.print_statistics;
+        const float seconds =
+            statistics.modes[size_t(Slic3r::PrintEstimatedStatistics::ETimeMode::Normal)].time;
+        double grams = 0.0;
+        json per_filament = json::array();
+        for (const auto &entry : statistics.total_volumes_per_extruder) {
+            const double density =
+                entry.first < result.filament_densities.size() ? result.filament_densities[entry.first] : 1.24;
+            const double filament_grams = entry.second * density / 1000.0;
+            grams += filament_grams;
+            per_filament.push_back({{"index", int(entry.first)}, {"grams", filament_grams}});
+        }
+
+        json payload;
+        payload["gcode"]       = gcode_file;
+        payload["bytes"]       = int64_t(fs::file_size(gcode_file, ec));
+        payload["moves"]       = int(result.moves.size());
+        payload["layers"]      = int(result.layer_endpoints.size());
+        payload["seconds"]     = double(seconds);
+        payload["grams"]       = grams;
+        payload["per_filament"] = std::move(per_filament);
+        json warnings          = json::array();
+        for (const auto &warning : result.warnings)
+            warnings.push_back(warning.msg);
+        payload["warnings"] = std::move(warnings);
+        g_slice_running.store(false);
+        set_stage("完成");
+        return payload;
+    } catch (const Slic3r::CanceledException &) {
+        g_running_print.store(nullptr);
+        g_slice_running.store(false);
+        set_stage("已取消");
+        return json{{"canceled", true}};
+    } catch (...) {
+        g_running_print.store(nullptr);
+        g_slice_running.store(false);
+        throw;
+    }
+}
+
+// Called from the UI thread while slice_model() holds the engine mutex: reads atomics only.
+json slice_status()
+{
+    json result;
+    result["running"] = g_slice_running.load();
+    result["percent"] = g_slice_percent.load();
+    {
+        std::lock_guard<std::mutex> lock(g_stage_mutex);
+        result["stage"] = g_slice_stage;
+    }
+    return result;
+}
+
+json cancel_slice()
+{
+    Slic3r::Print *print = g_running_print.load();
+    if (print != nullptr)
+        print->cancel();
+    return json{{"accepted", print != nullptr}};
+}
+
 json startup(const std::string &resources_dir, const std::string &data_dir)
 {
     const fs::path profiles = fs::path(resources_dir) / "profiles";
@@ -388,4 +643,46 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_snapmaker_orca_mobile_engine_Native_clearModel(JNIEnv *env, jobject)
 {
     return guarded(env, [] { return clear_model(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_bedFit(JNIEnv *env, jobject)
+{
+    return guarded(env, [] { return bed_fit(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_transformModel(
+    JNIEnv *env, jobject, jint index, jdouble dx, jdouble dy, jdouble dz, jdouble rotate, jdouble scale)
+{
+    return guarded(env, [&] { return transform_model(index, dx, dy, dz, rotate, scale); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_arrange(JNIEnv *env, jobject)
+{
+    return guarded(env, [] { return arrange_model(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_slice(JNIEnv *env, jobject)
+{
+    return guarded(env, [] { return slice_model(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_sliceStatus(JNIEnv *env, jobject)
+{
+    // Deliberately not guarded: slice_model() holds the engine mutex for the whole run and the UI polls
+    // this while it waits. Everything read here is atomic or behind g_stage_mutex.
+    const std::string text = slice_status().dump();
+    return env->NewStringUTF(text.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_cancelSlice(JNIEnv *env, jobject)
+{
+    // Also unguarded: it must reach the running Print while the engine mutex is held by slice_model().
+    const std::string text = cancel_slice().dump();
+    return env->NewStringUTF(text.c_str());
 }
