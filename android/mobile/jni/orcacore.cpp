@@ -10,11 +10,14 @@
 
 #include <android/log.h>
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -89,6 +92,95 @@ std::string to_std(JNIEnv *env, jstring value)
     if (utf != nullptr)
         env->ReleaseStringUTFChars(value, utf);
     return out;
+}
+
+// NewStringUTF expects *modified* UTF-8 and aborts on 4-byte sequences, which engine warnings can carry.
+// Decoding to UTF-16 and using NewString keeps every payload safe (surrogate pairs for astral chars).
+std::u16string utf8_to_utf16(const std::string &text)
+{
+    std::u16string out;
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char lead = static_cast<unsigned char>(text[i]);
+        uint32_t code_point = 0;
+        size_t extra = 0;
+        if (lead < 0x80) {
+            code_point = lead;
+        } else if ((lead & 0xE0) == 0xC0) {
+            code_point = lead & 0x1F;
+            extra = 1;
+        } else if ((lead & 0xF0) == 0xE0) {
+            code_point = lead & 0x0F;
+            extra = 2;
+        } else if ((lead & 0xF8) == 0xF0) {
+            code_point = lead & 0x07;
+            extra = 3;
+        } else {
+            out.push_back(u'?');
+            ++i;
+            continue;
+        }
+        if (i + extra >= text.size()) {
+            out.push_back(u'?');
+            break;
+        }
+        bool valid = true;
+        for (size_t k = 1; k <= extra; ++k) {
+            const unsigned char next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0) != 0x80) {
+                valid = false;
+                break;
+            }
+            code_point = (code_point << 6) | (next & 0x3F);
+        }
+        if (!valid) {
+            out.push_back(u'?');
+            ++i;
+            continue;
+        }
+        i += extra + 1;
+        if (code_point < 0x10000) {
+            out.push_back(char16_t(code_point));
+        } else {
+            code_point -= 0x10000;
+            out.push_back(char16_t(0xD800 + (code_point >> 10)));
+            out.push_back(char16_t(0xDC00 + (code_point & 0x3FF)));
+        }
+    }
+    return out;
+}
+
+jstring make_string(JNIEnv *env, const std::string &text)
+{
+    const std::u16string utf16 = utf8_to_utf16(text);
+    return env->NewString(reinterpret_cast<const jchar *>(utf16.data()), jsize(utf16.size()));
+}
+
+// Slicing recurses deeply (perimeters, infill, CGAL); desktop builds hand it an 8 MB stack while an
+// Android thread starts at ~1 MB, and a stack overflow is a SIGSEGV the app cannot catch. All engine work
+// therefore runs on a pthread with a 64 MB stack.
+void run_with_large_stack(const std::function<void()> &work)
+{
+    struct Task
+    {
+        const std::function<void()> *work;
+    } task{&work};
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 64u * 1024u * 1024u);
+    pthread_t thread;
+    auto trampoline = [](void *arg) -> void * {
+        (*static_cast<Task *>(arg)->work)();
+        return nullptr;
+    };
+    if (pthread_create(&thread, &attributes, trampoline, &task) != 0) {
+        // No big thread available: run inline rather than fail the slice outright.
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "slice: falling back to the JNI thread stack");
+        pthread_attr_destroy(&attributes);
+        work();
+        return;
+    }
+    pthread_join(thread, nullptr);
+    pthread_attr_destroy(&attributes);
 }
 
 // The engine discovers vendor catalogs only as <data>/system/<Vendor>.json, so the read-only APK
@@ -521,6 +613,14 @@ json slice_model()
 {
     if (!g_model)
         throw std::runtime_error("no model loaded");
+    if (g_model->objects.empty())
+        throw std::runtime_error("模型里没有可打印对象");
+    for (const Slic3r::ModelObject *object : g_model->objects) {
+        if (object->volumes.empty())
+            throw std::runtime_error("对象没有实体几何：" + object->name);
+        if (object->instances.empty())
+            throw std::runtime_error("对象没有实例：" + object->name);
+    }
     if (g_slice_running.load())
         throw std::runtime_error("a slice is already running");
 
@@ -534,72 +634,91 @@ json slice_model()
     g_slice_running.store(true);
     set_stage("准备切片");
 
-    try {
-        Slic3r::Print print;
-        print.set_status_callback([](const Slic3r::PrintBase::SlicingStatus &status) {
-            g_slice_percent.store(status.percent);
-            set_stage(status.text);
-        });
-        print.is_BBL_printer() = false;
-        print.apply(*g_model, config);
-        // Global tables the toolpath generator reads; the perf test sets them the same way.
-        Slic3r::Model::setExtruderParams(
-            config, int(config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values.size()));
-        Slic3r::Model::setPrintSpeedTable(config, print.config());
+    json             payload;
+    std::exception_ptr failure;
+    bool             canceled = false;
 
-        const Slic3r::StringObjectException validation = print.validate();
-        if (!validation.string.empty())
-            throw std::runtime_error("切片前校验失败：" + validation.string);
+    run_with_large_stack([&] {
+        const char *phase = "apply";
+        try {
+            Slic3r::Print print;
+            print.set_status_callback([](const Slic3r::PrintBase::SlicingStatus &status) {
+                g_slice_percent.store(status.percent);
+                set_stage(status.text);
+            });
+            print.is_BBL_printer() = false;
+            print.apply(*g_model, config);
 
-        g_running_print.store(&print);
-        print.process();
-        g_running_print.store(nullptr);
+            // Global tables the toolpath generator reads; the perf test sets them the same way. The option
+            // is absent for a filament preset without a diameter, and dereferencing null there is a SIGSEGV.
+            const auto *diameters = config.option<Slic3r::ConfigOptionFloats>("filament_diameter");
+            Slic3r::Model::setExtruderParams(config, diameters != nullptr ? int(diameters->values.size()) : 1);
+            Slic3r::Model::setPrintSpeedTable(config, print.config());
 
-        set_stage("导出 G-code");
-        Slic3r::GCodeProcessorResult result{};
-        const std::string gcode_file = print.export_gcode(gcode_path.string(), &result, nullptr);
-        // Folded into the preview buffer here, then the (large) move list is dropped with `result`.
-        build_preview(result, bed_of(config));
+            phase = "validate";
+            const Slic3r::StringObjectException validation = print.validate();
+            if (!validation.string.empty())
+                throw std::runtime_error("切片前校验失败：" + validation.string);
 
-        const auto &statistics = result.print_statistics;
-        const float seconds =
-            statistics.modes[size_t(Slic3r::PrintEstimatedStatistics::ETimeMode::Normal)].time;
-        double grams = 0.0;
-        json per_filament = json::array();
-        for (const auto &entry : statistics.total_volumes_per_extruder) {
-            const double density =
-                entry.first < result.filament_densities.size() ? result.filament_densities[entry.first] : 1.24;
-            const double filament_grams = entry.second * density / 1000.0;
-            grams += filament_grams;
-            per_filament.push_back({{"index", int(entry.first)}, {"grams", filament_grams}});
+            phase = "process";
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "slice: process start, objects=%zu",
+                                g_model->objects.size());
+            g_running_print.store(&print);
+            print.process();
+            g_running_print.store(nullptr);
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "slice: process done");
+
+            phase = "export";
+            set_stage("导出 G-code");
+            Slic3r::GCodeProcessorResult result{};
+            const std::string gcode_file = print.export_gcode(gcode_path.string(), &result, nullptr);
+            // Folded into the preview buffer here, then the (large) move list dies with `result`.
+            build_preview(result, bed_of(config));
+
+            const auto &statistics = result.print_statistics;
+            const float seconds =
+                statistics.modes[size_t(Slic3r::PrintEstimatedStatistics::ETimeMode::Normal)].time;
+            double grams = 0.0;
+            json per_filament = json::array();
+            for (const auto &entry : statistics.total_volumes_per_extruder) {
+                const double density = entry.first < result.filament_densities.size()
+                                           ? result.filament_densities[entry.first]
+                                           : 1.24;
+                const double filament_grams = entry.second * density / 1000.0;
+                grams += filament_grams;
+                per_filament.push_back({{"index", int(entry.first)}, {"grams", filament_grams}});
+            }
+
+            payload["gcode"]          = gcode_file;
+            payload["bytes"]          = int64_t(fs::file_size(gcode_file, ec));
+            payload["moves"]          = int(result.moves.size());
+            payload["layers"]         = int(result.layer_endpoints.size());
+            payload["preview_layers"] = int(g_preview.size());
+            payload["seconds"]        = double(seconds);
+            payload["grams"]          = grams;
+            payload["per_filament"]   = std::move(per_filament);
+            json warnings             = json::array();
+            for (const auto &warning : result.warnings)
+                warnings.push_back(warning.msg);
+            payload["warnings"] = std::move(warnings);
+        } catch (const Slic3r::CanceledException &) {
+            canceled = true;
+        } catch (...) {
+            __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "slice: failed in phase %s", phase);
+            failure = std::current_exception();
         }
+    });
 
-        json payload;
-        payload["gcode"]       = gcode_file;
-        payload["bytes"]       = int64_t(fs::file_size(gcode_file, ec));
-        payload["moves"]       = int(result.moves.size());
-        payload["layers"]      = int(result.layer_endpoints.size());
-        payload["preview_layers"] = int(g_preview.size());
-        payload["seconds"]     = double(seconds);
-        payload["grams"]       = grams;
-        payload["per_filament"] = std::move(per_filament);
-        json warnings          = json::array();
-        for (const auto &warning : result.warnings)
-            warnings.push_back(warning.msg);
-        payload["warnings"] = std::move(warnings);
-        g_slice_running.store(false);
-        set_stage("完成");
-        return payload;
-    } catch (const Slic3r::CanceledException &) {
-        g_running_print.store(nullptr);
-        g_slice_running.store(false);
+    g_running_print.store(nullptr);
+    g_slice_running.store(false);
+    if (canceled) {
         set_stage("已取消");
         return json{{"canceled", true}};
-    } catch (...) {
-        g_running_print.store(nullptr);
-        g_slice_running.store(false);
-        throw;
     }
+    if (failure)
+        std::rethrow_exception(failure);
+    set_stage("完成");
+    return payload;
 }
 
 // Called from the UI thread while slice_model() holds the engine mutex: reads atomics only.
@@ -689,8 +808,7 @@ jstring guarded(JNIEnv *env, Body &&body)
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "unknown error");
         payload = json{{"ok", false}, {"error", "unknown error"}};
     }
-    const std::string text = payload.dump();
-    return env->NewStringUTF(text.c_str());
+    return make_string(env, payload.dump());
 }
 
 } // namespace
@@ -785,14 +903,12 @@ Java_com_snapmaker_orca_mobile_engine_Native_sliceStatus(JNIEnv *env, jobject)
 {
     // Deliberately not guarded: slice_model() holds the engine mutex for the whole run and the UI polls
     // this while it waits. Everything read here is atomic or behind g_stage_mutex.
-    const std::string text = slice_status().dump();
-    return env->NewStringUTF(text.c_str());
+    return make_string(env, slice_status().dump());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_snapmaker_orca_mobile_engine_Native_cancelSlice(JNIEnv *env, jobject)
 {
     // Also unguarded: it must reach the running Print while the engine mutex is held by slice_model().
-    const std::string text = cancel_slice().dump();
-    return env->NewStringUTF(text.c_str());
+    return make_string(env, cancel_slice().dump());
 }

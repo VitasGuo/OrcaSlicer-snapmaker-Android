@@ -7,7 +7,7 @@ plugins {
 }
 
 // Every change ships a new version (see process.md).
-val appVersion = "0.6.0"
+val appVersion = "0.6.1"
 val staging = rootProject.file("staging")
 
 android {
@@ -18,7 +18,7 @@ android {
         minSdk = 28
         targetSdk = 34
         versionName = appVersion
-        versionCode = 6
+        versionCode = 7
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {
