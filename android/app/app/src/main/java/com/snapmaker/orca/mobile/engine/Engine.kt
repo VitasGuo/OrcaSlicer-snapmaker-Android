@@ -57,6 +57,10 @@ class Engine(private val context: Context) {
 
     fun cancelSlice(): JSONObject = unwrap(Native.cancelSlice())
 
+    fun previewInfo(): JSONObject = unwrap(Native.previewInfo())
+
+    fun previewLayer(index: Int): JSONObject = unwrap(Native.previewLayer(index))
+
     private fun unzip(input: java.io.InputStream, destination: File) {
         ZipInputStream(input.buffered(1 shl 16)).use { zip ->
             val buffer = ByteArray(1 shl 16)

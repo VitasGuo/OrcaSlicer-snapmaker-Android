@@ -47,4 +47,10 @@ object Native {
 
     /** Ask the running slice to stop. */
     external fun cancelSlice(): String
+
+    /** Layers of the last slice: {"layers":[z...],"segments":[count...],"bed":[minx,miny,maxx,maxy],"kinds":[...]}. */
+    external fun previewInfo(): String
+
+    /** One layer as {"z":...,"segments":[x0,y0,x1,y1,...],"kinds":[kind...]}. */
+    external fun previewLayer(index: Int): String
 }

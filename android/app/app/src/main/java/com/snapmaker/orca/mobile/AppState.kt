@@ -40,6 +40,9 @@ class AppState(private val context: Context) {
     var progress by mutableStateOf(0)
     var stage by mutableStateOf("")
     var sliceResult by mutableStateOf<JSONObject?>(null)
+    var previewInfo by mutableStateOf<JSONObject?>(null)
+    var previewLayer by mutableStateOf<JSONObject?>(null)
+    private val previewCache = HashMap<Int, JSONObject>()
 
     fun start() {
         run("引擎启动失败") {
@@ -124,8 +127,13 @@ class AppState(private val context: Context) {
             try {
                 val result = engine.slice()
                 sliceResult = result
+                if (!result.optBoolean("canceled")) {
+                    previewInfo = engine.previewInfo()
+                    previewCache.clear()
+                    previewLayer = null
+                }
                 toast = if (result.optBoolean("canceled")) "已取消切片"
-                        else "切片完成：${result.optInt("layers")} 层"
+                        else "切片完成：${result.optInt("preview_layers")} 层"
             } finally {
                 poller.cancel()
                 slicing = false
@@ -135,6 +143,24 @@ class AppState(private val context: Context) {
 
     fun cancelSlice() {
         scope.launch { withContext(Dispatchers.IO) { engine.cancelSlice() } }
+    }
+
+    /** Loads one layer's segments, cached: dragging the slider re-visits the same layers constantly. */
+    fun loadPreview(index: Int) {
+        previewCache[index]?.let {
+            previewLayer = it
+            return
+        }
+        scope.launch {
+            try {
+                val layer = withContext(Dispatchers.IO) { engine.previewLayer(index) }
+                previewCache[index] = layer
+                previewLayer = layer
+            } catch (t: Throwable) {
+                Log.e("SnapmakerOrca", "预览加载失败", t)
+                lastError = "预览加载失败：${t.message ?: t.toString()}"
+            }
+        }
     }
 
     /** SAF hands out a content:// uri; the engine wants a real path, so the bytes are copied first. */

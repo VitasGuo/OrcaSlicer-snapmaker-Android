@@ -63,6 +63,17 @@ std::atomic<Slic3r::Print *> g_running_print{nullptr};
 std::mutex               g_stage_mutex;
 std::string              g_slice_stage = "空闲";
 
+struct PreviewLayer
+{
+    float              z{0};
+    std::vector<float> segments;   // x0, y0, x1, y1 per extrusion segment, mm
+    std::vector<uint8_t> kinds;    // 0 外壁, 1 内壁, 2 填充, 3 支撑, 4 其他
+};
+
+std::vector<PreviewLayer> g_preview;
+double                    g_preview_bed[4] = {0, 0, 0, 0};
+
+
 void set_stage(const std::string &stage)
 {
     std::lock_guard<std::mutex> lock(g_stage_mutex);
@@ -281,12 +292,14 @@ json import_model(const std::string &path)
     if (loaded.objects.empty())
         throw std::runtime_error("no printable object in file: " + path);
     g_model = std::make_unique<Slic3r::Model>(std::move(loaded));
+    g_preview.clear();
     return describe_model();
 }
 
 json clear_model()
 {
     g_model.reset();
+    g_preview.clear();
     return describe_model();
 }
 
@@ -389,6 +402,8 @@ json transform_model(int index, double dx, double dy, double dz, double rotate_d
         object->translate(dx, dy, dz);
     // Numbers in, geometry out: never leave a part floating or below the bed.
     object->ensure_on_bed();
+    // The preview describes the geometry that was sliced; placement just changed it.
+    g_preview.clear();
     return describe_model();
 }
 
@@ -417,6 +432,86 @@ json arrange_model()
     }
     json result  = bed_fit();
     result["ok"] = true;
+    return result;
+}
+
+// ── M2.4 层预览 ─────────────────────────────────────────────────────────────
+// The G-code result is ~1M move vertices for a real part; keeping it would cost tens of MB on the phone,
+// so after each slice the extrusion moves are folded into one flat segment buffer per layer.
+
+int kind_of(Slic3r::ExtrusionRole role)
+{
+    switch (role) {
+    case Slic3r::erExternalPerimeter: return 0;
+    case Slic3r::erPerimeter:
+    case Slic3r::erOverhangPerimeter: return 1;
+    case Slic3r::erInternalInfill:
+    case Slic3r::erSolidInfill:
+    case Slic3r::erTopSolidInfill:
+    case Slic3r::erBottomSurface:
+    case Slic3r::erBridgeInfill:
+    case Slic3r::erInternalBridgeInfill:
+    case Slic3r::erGapFill: return 2;
+    case Slic3r::erSupportMaterial:
+    case Slic3r::erSupportMaterialInterface:
+    case Slic3r::erSupportTransition: return 3;
+    default: return 4;
+    }
+}
+
+void build_preview(const Slic3r::GCodeProcessorResult &result, const Bed &bed)
+{
+    g_preview.clear();
+    g_preview_bed[0] = bed.min_x;
+    g_preview_bed[1] = bed.min_y;
+    g_preview_bed[2] = bed.max_x;
+    g_preview_bed[3] = bed.max_y;
+
+    Slic3r::Vec3f previous = Slic3r::Vec3f::Zero();
+    for (const Slic3r::GCodeProcessorResult::MoveVertex &move : result.moves) {
+        if (move.type == Slic3r::EMoveType::Extrude) {
+            const float z = move.position.z();
+            // A new layer starts when the nozzle goes up; the epsilon keeps sublayer heights together.
+            if (g_preview.empty() || z > g_preview.back().z + 0.005f)
+                g_preview.push_back(PreviewLayer{z, {}, {}});
+            PreviewLayer &layer = g_preview.back();
+            layer.segments.insert(layer.segments.end(),
+                                  {previous.x(), previous.y(), move.position.x(), move.position.y()});
+            layer.kinds.push_back(uint8_t(kind_of(move.extrusion_role)));
+        }
+        previous = move.position;
+    }
+}
+
+json preview_info()
+{
+    json layers = json::array();
+    json counts = json::array();
+    for (const PreviewLayer &layer : g_preview) {
+        layers.push_back(layer.z);
+        counts.push_back(int(layer.kinds.size()));
+    }
+    json result;
+    result["layers"]   = std::move(layers);
+    result["segments"] = std::move(counts);
+    result["bed"]      = {g_preview_bed[0], g_preview_bed[1], g_preview_bed[2], g_preview_bed[3]};
+    result["kinds"]    = {"外壁", "内壁", "填充", "支撑", "其他"};
+    return result;
+}
+
+json preview_layer(int index)
+{
+    if (index < 0 || index >= int(g_preview.size()))
+        throw std::runtime_error("layer index out of range: " + std::to_string(index));
+    const PreviewLayer &layer = g_preview[size_t(index)];
+    json kinds = json::array();
+    for (const uint8_t kind : layer.kinds)
+        kinds.push_back(int(kind));
+    json result;
+    result["index"]    = index;
+    result["z"]        = layer.z;
+    result["segments"] = layer.segments;
+    result["kinds"]    = std::move(kinds);
     return result;
 }
 
@@ -463,6 +558,8 @@ json slice_model()
         set_stage("导出 G-code");
         Slic3r::GCodeProcessorResult result{};
         const std::string gcode_file = print.export_gcode(gcode_path.string(), &result, nullptr);
+        // Folded into the preview buffer here, then the (large) move list is dropped with `result`.
+        build_preview(result, bed_of(config));
 
         const auto &statistics = result.print_statistics;
         const float seconds =
@@ -482,6 +579,7 @@ json slice_model()
         payload["bytes"]       = int64_t(fs::file_size(gcode_file, ec));
         payload["moves"]       = int(result.moves.size());
         payload["layers"]      = int(result.layer_endpoints.size());
+        payload["preview_layers"] = int(g_preview.size());
         payload["seconds"]     = double(seconds);
         payload["grams"]       = grams;
         payload["per_filament"] = std::move(per_filament);
@@ -662,6 +760,18 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_snapmaker_orca_mobile_engine_Native_arrange(JNIEnv *env, jobject)
 {
     return guarded(env, [] { return arrange_model(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_previewInfo(JNIEnv *env, jobject)
+{
+    return guarded(env, [] { return preview_info(); });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_snapmaker_orca_mobile_engine_Native_previewLayer(JNIEnv *env, jobject, jint index)
+{
+    return guarded(env, [&] { return preview_layer(index); });
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -176,7 +176,7 @@ private fun SliceSection(app: AppState) {
             }
         }
         Text(
-            "G-code 导出与分享是 M2.5，层预览是 M2.4。",
+            "切完到「预览」页逐层看路径；G-code 另存与分享是 M2.5。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),

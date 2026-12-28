@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.snapmaker.orca.mobile.ui.InfoTab
 import com.snapmaker.orca.mobile.ui.ModelTab
 import com.snapmaker.orca.mobile.ui.PresetsTab
+import com.snapmaker.orca.mobile.ui.PreviewTab
 
 class MainActivity : ComponentActivity() {
     private lateinit var app: AppState
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val TABS = listOf("预设", "模型", "信息")
+private val TABS = listOf("预设", "模型", "预览", "信息")
 
 @Composable
 private fun AppScreen(app: AppState) {
@@ -85,6 +86,7 @@ private fun AppScreen(app: AppState) {
             when (tab) {
                 0 -> PresetsTab(app)
                 1 -> ModelTab(app) { picker.launch(arrayOf("*/*")) }
+                2 -> PreviewTab(app)
                 else -> InfoTab(app)
             }
         }
