@@ -63,6 +63,20 @@ GLES 3D 视图、wx 桩、117 个 core cpp、JSON 布局生成、Python 插件�
 app 作业耗时：恢复依赖缓存 → 出 APK 约 30 分钟（`JOBS=2`，libslic3r 一次编译约 22 分钟，Gradle 约 3 分钟）。
 `libc++_shared.so` 还没 strip、`liborcacore.so` 没做 `--exclude-libs`，这两项是下一版缩体积的最直接手段。
 
+### M2.1（v0.3.0）预设切换 / 参数覆盖 / 模型导入
+
+native 侧在 `init`/`presets` 之外新增（都在 `android/mobile/jni/orcacore.cpp`）：
+
+| JNI | 引擎调用 | 说明 |
+|---|---|---|
+| `selectPreset(kind, name)` | `PresetCollection::select_preset_by_name` + `PresetBundle::update_compatible(Always)` | 换机型会改变耗材兼容性，所以每次都重算 |
+| `config()` / `setConfig(key, value)` | `PresetBundle::full_config()` + `DynamicPrintConfig g_overrides` | 参数只覆盖一层，改预设或重装都不污染 vendor json |
+| `importModel(path)` / `model()` / `clearModel()` | `Model::read_from_file(..., AddDefaultInstances｜LoadModel｜Silence)` | 3MF 的工程配置故意不加载，一律用本机预设 |
+
+参数表 `editable_keys()` 是**候选**键：先 `config.option(key)` 判存在再暴露，BBS/上游命名差异不会让 UI 炸。
+Kotlin 侧拆成 `AppState`（状态 + IO 调度）+ `ui/{PresetsTab,ModelTab,InfoTab,Json}.kt`；失败信息除 Snackbar
+外保留在 `lastError`，信息页可复查（手机上看 logcat 不方便）。
+
 ## 基线
 
 - 上游：`Snapmaker/OrcaSlicer`，提交 `4f3c591d20`（2026-12-24，`release_2.5.0` 合并进 `main`）。
